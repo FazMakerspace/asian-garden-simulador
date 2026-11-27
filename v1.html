@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asian Garden · simulador V1 · OS-2026-0974</title>
+<style>
+  :root { --bg:#14161a; --pn:#1d2026ee; --tx:#e6e6e6; --mu:#9aa0a8; --ac:#ffb060; --bad:#ff6b6b; --ok:#7bd88f; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--tx); font:13px/1.35 system-ui,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+  #view { position:fixed; inset:0; }
+  #panel { position:fixed; top:0; left:0; bottom:0; width:330px; overflow-y:auto; background:var(--pn); padding:10px 12px 40px; z-index:2; transition:transform .2s; }
+  #panel.hidden { transform:translateX(-100%); }
+  #toggle { position:fixed; top:8px; left:338px; z-index:3; background:#2a2e36; color:var(--tx); border:1px solid #444; border-radius:6px; padding:6px 10px; cursor:pointer; transition:left .2s; }
+  #panel.hidden ~ #toggle { left:8px; }
+  h1 { font-size:14px; margin:0 0 2px; }
+  .sub { color:var(--mu); font-size:11px; margin-bottom:8px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--ac); margin:14px 0 6px; border-bottom:1px solid #333; padding-bottom:3px; }
+  .row { display:grid; grid-template-columns: 1fr 64px; gap:2px 8px; align-items:center; margin:5px 0; }
+  .row label { color:#cfd3d8; }
+  .row input[type=range] { grid-column:1 / 3; width:100%; }
+  .row output { text-align:right; font-variant-numeric:tabular-nums; color:#fff; }
+  .row select, .row input[type=color] { grid-column:2; width:100%; background:#2a2e36; color:var(--tx); border:1px solid #444; border-radius:4px; }
+  .row.sel { grid-template-columns: 1fr 150px; }
+  .chk { display:flex; gap:6px; align-items:center; margin:4px 0; color:#cfd3d8; }
+  #stats { position:fixed; top:8px; right:8px; width:300px; max-height:calc(100% - 70px); overflow-y:auto; background:var(--pn); padding:8px 10px; border-radius:8px; z-index:2; font-size:12px; }
+  #stats.hidden { display:none; }
+  #stats table { width:100%; border-collapse:collapse; }
+  #stats td { padding:1px 0; vertical-align:top; }
+  #stats td:last-child { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; padding-left:6px; }
+  #stats .h td { color:var(--ac); font-weight:600; padding-top:7px; border-bottom:1px solid #333; }
+  .bad { color:var(--bad); } .ok { color:var(--ok); }
+  #bar { position:fixed; bottom:10px; left:50%; transform:translateX(-50%); z-index:2; display:flex; gap:8px; }
+  #bar button, #statsBtn { background:#2a2e36; color:var(--tx); border:1px solid #555; border-radius:6px; padding:8px 14px; font-size:13px; cursor:pointer; }
+  #bar button.main { background:var(--ac); color:#1a1a1a; border-color:var(--ac); font-weight:600; }
+  #statsBtn { position:fixed; bottom:10px; right:8px; z-index:3; }
+  #hint { position:fixed; bottom:52px; left:50%; transform:translateX(-50%); color:var(--mu); font-size:11px; z-index:2; text-align:center; pointer-events:none; }
+  .note { color:var(--mu); font-size:11px; margin-top:4px; }
+  @media (max-width: 700px) {
+    #panel { width:86%; }
+    #toggle { left:calc(86% + 8px); }
+    #stats { width:auto; left:8px; top:auto; bottom:56px; max-height:45%; }
+  }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="panel">
+  <h1>Asian Garden — simulador V1</h1>
+  <div class="sub">OS-2026-0974 · MIR · luminária interativa (1 bambu)</div>
+  <div id="controls"></div>
+  <div class="note">Modelos simplificados: viga engastada no disco, LED Lambertiano, reflexão interna ρ = 0,3. Espaçador representado só como anel. Valores de fita e materiais típicos — conferir no fornecedor.</div>
+</div>
+<button id="toggle">☰</button>
+<div id="stats"></div>
+<button id="statsBtn">números</button>
+<div id="hint">Clique e segure num gomo para empurrar o bambu (e acender). Arraste o fundo para girar.</div>
+<div id="bar">
+  <button class="main" id="btnTouch">Tocar</button>
+  <button id="btnOff">Apagar</button>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const V3 = THREE.Vector3, DEG = Math.PI / 180, G = 9.81;
+
+// ------------------------------------------------------------------ parâmetros
+const AXES = {
+  fv:   { nome:'fibra de vidro Ø32×3',   E:35e9, sig:400e6, rho:1900, od:32, t:3, metal:false },
+  a61:  { nome:'alumínio 6061-T6 Ø32×2', E:69e9, sig:240e6, rho:2700, od:32, t:2, metal:true },
+  a63:  { nome:'alumínio 6063-T5 Ø32×2', E:69e9, sig:145e6, rho:2700, od:32, t:2, metal:true },
+};
+const DEF = [
+  { sec:'Bambu' },
+  { k:'L',    label:'Altura acima do piso', unit:'mm', min:1500, max:4000, step:50, v:3000 },
+  { k:'N',    label:'Gomos', unit:'', min:6, max:20, step:1, v:13 },
+  { k:'D0',   label:'Ø do gomo da base', unit:'mm', min:60, max:120, step:1, v:100 },
+  { k:'dD',   label:'Redução de Ø por gomo', unit:'mm', min:0, max:4, step:0.5, v:2 },
+  { k:'wall', label:'Parede da casca', unit:'mm', min:0.6, max:2, step:0.1, v:1 },
+  { k:'esp',  label:'Espiga (entra no gomo de baixo)', unit:'mm', min:10, max:30, step:1, v:20 },
+  { k:'folga',label:'Folga radial do encaixe', unit:'mm', min:0.2, max:1.5, step:0.1, v:0.5 },
+  { k:'tilt', label:'Inclinação', unit:'°', min:0, max:15, step:0.5, v:10 },
+  { k:'az',   label:'Direção da inclinação', unit:'°', min:0, max:355, step:5, v:0 },
+  { sec:'Eixo estrutural' },
+  { k:'eixo', label:'Tubo', type:'select', opts:{ fv:AXES.fv.nome, a61:AXES.a61.nome, a63:AXES.a63.nome }, v:'fv' },
+  { sec:'Base' },
+  { k:'Dd',   label:'Ø do disco de cimento', unit:'mm', min:300, max:900, step:10, v:650 },
+  { k:'hd',   label:'Altura do disco', unit:'mm', min:100, max:250, step:5, v:150 },
+  { k:'Hp',   label:'Piso elevado (laje → piso acabado)', unit:'mm', min:170, max:400, step:5, v:200 },
+  { k:'emb',  label:'Tubo embutido no disco', unit:'mm', min:50, max:140, step:5, v:120 },
+  { sec:'Fita e luz' },
+  { k:'fita', label:'Arranjo', type:'select', opts:{ esp:'espiral (1 fita)', par:'3 paralelas (mesmo sinal)' }, v:'esp' },
+  { k:'voltas',label:'Voltas da espiral por gomo', unit:'', min:4, max:12, step:1, v:8 },
+  { k:'dens', label:'LED/m', type:'select', opts:{ 60:'60', 96:'96', 144:'144' }, v:'60' },
+  { k:'volt', label:'Tensão da fita', type:'select', opts:{ 12:'12 V', 24:'24 V' }, v:'24' },
+  { k:'cor',  label:'Cor', type:'color', v:'#ffb060' },
+  { k:'efeito',label:'Efeito ao tocar', type:'select', opts:{ sobe:'acende subindo da base', fade:'acende por inteiro (fade)' }, v:'sobe' },
+  { k:'tUp',  label:'Tempo para acender', unit:'s', min:0.5, max:10, step:0.5, v:3 },
+  { k:'tHold',label:'Tempo aceso', unit:'s', min:1, max:30, step:1, v:6 },
+  { k:'tDown',label:'Tempo para apagar', unit:'s', min:0.5, max:10, step:0.5, v:3 },
+  { k:'comp', label:'Compensar brilho por altura (firmware)', type:'check', v:true },
+  { sec:'Toque' },
+  { k:'F',    label:'Força do toque', unit:'N', min:5, max:200, step:5, v:30 },
+  { k:'hT',   label:'Altura do toque (botão Tocar)', unit:'mm', min:400, max:2000, step:50, v:1200 },
+  { sec:'Vista' },
+  { k:'op',   label:'Opacidade da casca', unit:'', min:0.05, max:0.9, step:0.05, v:0.35 },
+  { k:'cut',  label:'Corte (meia casca)', type:'check', v:false },
+  { k:'shell',label:'Mostrar cascas', type:'check', v:true },
+  { k:'spc',  label:'Mostrar espaçadores', type:'check', v:true },
+  { k:'deck', label:'Mostrar piso elevado', type:'check', v:true },
+  { k:'dark', label:'Ambiente escuro', type:'check', v:true },
+  { k:'bloom',label:'Brilho (bloom)', type:'check', v:true },
+];
+const P = {};
+const GEOM_KEYS = new Set(['L','N','D0','dD','wall','esp','folga','tilt','az','eixo','Dd','hd','Hp','emb','fita','voltas','cut']);
+
+// ------------------------------------------------------------------ UI
+const ctl = document.getElementById('controls');
+const fmt = (v, st) => (st < 1 ? Number(v).toFixed(String(st).split('.')[1]?.length || 1) : String(v)).replace('.', ',');
+for (const d of DEF) {
+  if (d.sec) { const h = document.createElement('h2'); h.textContent = d.sec; ctl.appendChild(h); continue; }
+  P[d.k] = d.v;
+  if (d.type === 'check') {
+    const l = document.createElement('label'); l.className = 'chk';
+    const i = document.createElement('input'); i.type = 'checkbox'; i.checked = d.v;
+    i.onchange = () => { P[d.k] = i.checked; onParam(d.k); };
+    l.append(i, d.label); ctl.appendChild(l); continue;
+  }
+  const r = document.createElement('div'); r.className = 'row' + (d.type === 'select' ? ' sel' : '');
+  const lb = document.createElement('label'); lb.textContent = d.label + (d.unit ? ` (${d.unit})` : '');
+  r.appendChild(lb);
+  if (d.type === 'select') {
+    const s = document.createElement('select');
+    for (const [k, t] of Object.entries(d.opts)) { const o = document.createElement('option'); o.value = k; o.textContent = t; s.appendChild(o); }
+    s.value = d.v; s.onchange = () => { P[d.k] = s.value; onParam(d.k); };
+    r.appendChild(s);
+  } else if (d.type === 'color') {
+    const c = document.createElement('input'); c.type = 'color'; c.value = d.v;
+    c.oninput = () => { P[d.k] = c.value; onParam(d.k); };
+    r.appendChild(c);
+  } else {
+    const o = document.createElement('output'); o.textContent = fmt(d.v, d.step);
+    const i = document.createElement('input'); i.type = 'range'; i.min = d.min; i.max = d.max; i.step = d.step; i.value = d.v;
+    i.oninput = () => { P[d.k] = parseFloat(i.value); o.textContent = fmt(P[d.k], d.step); onParam(d.k); };
+    r.append(o, i);
+  }
+  ctl.appendChild(r);
+}
+document.getElementById('toggle').onclick = () => document.getElementById('panel').classList.toggle('hidden');
+document.getElementById('statsBtn').onclick = () => document.getElementById('stats').classList.toggle('hidden');
+if (innerWidth < 700) { document.getElementById('panel').classList.add('hidden'); document.getElementById('stats').classList.add('hidden'); }
+
+// ------------------------------------------------------------------ cena
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 10, 60000);
+camera.position.set(3900, 2000, 4700);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(2000, 4000, 1500);
+const glow = new THREE.PointLight(0xffb060, 0, 2600, 1);
+scene.add(hemi, sun, glow);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.4, 0.45, 0.6);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// uniforms compartilhados da luz
+const U = {
+  uColor:{ value:new THREE.Color(P.cor) }, uLevel:{ value:0 }, uFill:{ value:0 },
+  uSoft:{ value:180 }, uOpacity:{ value:P.op }, uBase:{ value:new THREE.Color('#e9e4d6') },
+};
+const shellVS = `
+  uniform float uS0; varying float vS; varying vec3 vN; varying vec3 vV;
+  void main(){ vS = uS0 + position.y; vN = normalize(normalMatrix*normal);
+    vec4 mv = modelViewMatrix*vec4(position,1.0); vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`;
+const shellFS = `
+  uniform vec3 uColor; uniform vec3 uBase; uniform float uLevel, uFill, uSoft, uGain, uOpacity;
+  varying float vS; varying vec3 vN; varying vec3 vV;
+  void main(){
+    float lit = 1.0 - smoothstep(uFill - uSoft, uFill, vS);
+    float b = uLevel*lit*uGain;
+    vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
+    float lam = 0.40 + 0.60*max(dot(n, normalize(vec3(0.35,0.75,0.55))), 0.0);
+    float fr = pow(1.0 - abs(dot(n, normalize(vV))), 2.0);
+    vec3 col = uBase*lam*(1.0 - 0.55*min(b,1.0)) + uColor*b*(0.55 + 0.30*(1.0-fr));
+    float a = clamp(uOpacity + 0.45*min(b,1.0) + 0.12*fr, 0.0, 1.0);
+    gl_FragColor = vec4(col, a);
+    #include <colorspace_fragment>
+  }`;
+const stripVS = `
+  attribute float aS; varying float vS;
+  void main(){ vS = aS; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
+const stripFS = `
+  uniform vec3 uColor; uniform float uLevel, uFill, uSoft; varying float vS;
+  void main(){ float lit = (1.0 - smoothstep(uFill - uSoft, uFill, vS))*uLevel;
+    gl_FragColor = vec4(mix(vec3(0.16,0.16,0.17), uColor*1.15, lit), 1.0);
+    #include <colorspace_fragment>
+  }`;
+const stripMat = new THREE.ShaderMaterial({ uniforms:U, vertexShader:stripVS, fragmentShader:stripFS });
+
+const matConcrete = new THREE.MeshStandardMaterial({ color:0x9b9a95, roughness:0.95 });
+const matSlab = new THREE.MeshStandardMaterial({ color:0x3a3b3e, roughness:1 });
+const matDeck = new THREE.MeshStandardMaterial({ color:0x6b5640, roughness:0.85, transparent:true, opacity:0.55 });
+const matAxisFV = new THREE.MeshStandardMaterial({ color:0xd8d2a8, roughness:0.5 });
+const matAxisAl = new THREE.MeshStandardMaterial({ color:0xb8bcc2, roughness:0.35, metalness:0.8 });
+const matSpacer = new THREE.MeshStandardMaterial({ color:0xbfe6ff, roughness:0.15, transparent:true, opacity:0.55 });
+
+const controls = { ref:null };
+let world = new THREE.Group(); scene.add(world);
+let D = null;                      // derivados
+let gomos = [], spacers = [], deform = [], deckMesh = null;
+
+// ------------------------------------------------------------------ física
+function derive() {
+  const ax = AXES[P.eixo];
+  const th = P.tilt * DEG, ph = P.az * DEG;
+  const dir0 = new V3(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph));
+  const nq = th > 1e-6 ? new V3(Math.cos(th) * Math.cos(ph), -Math.sin(th), Math.cos(th) * Math.sin(ph)) : new V3(1, 0, 0);
+  const u0 = nq.clone(), w0 = new V3().crossVectors(dir0, u0).normalize();
+  const yClamp = -P.Hp + P.hd;
+  const sDeck = (P.Hp - P.hd) / Math.cos(th);
+  const Lf = sDeck + P.L;                           // mm, comprimento livre (engaste no disco → topo)
+  const g = P.L / P.N;
+  const OD = i => P.D0 - P.dD * i;
+  // espiga do gomo i entra no gomo i-1: Ø ext = Ø int do de baixo − 2·folga
+  const rSp = i => (OD(i - 1) / 2 - P.wall) - P.folga;
+  const ro = ax.od / 2e3, ri = (ax.od - 2 * ax.t) / 2e3;
+  const A = Math.PI * (ro * ro - ri * ri), I = Math.PI * (ro ** 4 - ri ** 4) / 4, EI = ax.E * I;
+  let mShell = 0;                                   // PETG 1,27 g/cm³
+  for (let i = 0; i < P.N; i++) {
+    const body = Math.PI * OD(i) * g * P.wall;
+    const sp = i > 0 ? Math.PI * 2 * rSp(i) * P.esp * P.wall : 0;
+    mShell += (body + sp) * 1.27e-3 / 1000;         // kg
+  }
+  const mAxis = A * ax.rho * (Lf + P.emb) / 1000, mExtra = 0.6;
+  const mB = mAxis + mShell + mExtra;
+  const LfM = Lf / 1000, mu = mB / LfM;
+  const q = mu * G * Math.sin(th);
+  const f1 = (1.875 ** 2 / (2 * Math.PI)) * Math.sqrt(EI / (mu * LfM ** 4));
+  // fita
+  const rLed = P.fita === 'esp' ? ax.od / 2 + 1.5 : ax.od / 2 + 3.5;
+  const pitch = g / P.voltas;
+  const stripLen = P.fita === 'esp' ? P.N * P.voltas * Math.hypot(2 * Math.PI * rLed, pitch) / 1000 : 3 * P.L / 1000;
+  const disc = { m: 2200 * Math.PI * (P.Dd / 2e3) ** 2 * (P.hd / 1e3) };
+  return { ax, th, ph, dir0, nq, u0, w0, yClamp, sDeck, Lf, LfM, g, OD, rSp, A, I, EI, c:ro, mShell, mAxis, mExtra, mB, mu, q, f1,
+           rLed, pitch, stripLen, disc, B:new V3(0, yClamp, 0) };
+}
+// flechas (m) em x (m)
+const vq = x => D.q * x * x * (6 * D.LfM ** 2 - 4 * D.LfM * x + x * x) / (24 * D.EI);
+const vF = (x, F, a) => F / (6 * D.EI) * (x <= a ? x * x * (3 * a - x) : a * a * (3 * x - a));
+
+// toque
+const T = { A:0, pressed:false, rel:false, tRel:0, Arel:0, a:1.2, nF:new V3(1, 0, 0) };
+const _p = new V3();
+function axisPoint(s, out = new V3()) {           // s em mm a partir do engaste
+  out.copy(D.B).addScaledVector(D.dir0, s);
+  if (s > 0) {
+    const x = s / 1000;
+    out.addScaledVector(D.nq, vq(x) * 1000);
+    if (T.A !== 0) out.addScaledVector(T.nF, T.A * vF(x, P.F, T.a) * 1000);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ geometria
+function latheGomo(i) {
+  const r = D.OD(i) / 2, w = P.wall, g = D.g, pts = [];
+  if (i > 0) {
+    const rs = D.rSp(i), e = P.esp;
+    pts.push(new THREE.Vector2(rs - w, -e), new THREE.Vector2(rs, -e), new THREE.Vector2(rs, 0), new THREE.Vector2(r, 0),
+             new THREE.Vector2(r, g), new THREE.Vector2(r - w, g), new THREE.Vector2(r - w, 0.01), new THREE.Vector2(rs - w, 0), new THREE.Vector2(rs - w, -e));
+  } else {
+    pts.push(new THREE.Vector2(r - w, 0), new THREE.Vector2(r, 0), new THREE.Vector2(r, g), new THREE.Vector2(r - w, g), new THREE.Vector2(r - w, 0));
+  }
+  return P.cut ? new THREE.LatheGeometry(pts, 48, Math.PI / 2, Math.PI) : new THREE.LatheGeometry(pts, 72);
+}
+function makeDeformable(geo, mat, sMap) {          // geo em coord. locais (x→u0, y→s, z→w0)
+  const pos = geo.attributes.position, n = pos.count, loc = new Float32Array(n * 3), aS = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const y = sMap ? sMap(pos.getY(k)) : pos.getY(k);
+    loc[k * 3] = pos.getX(k); loc[k * 3 + 1] = y; loc[k * 3 + 2] = pos.getZ(k); aS[k] = y;
+  }
+  geo.setAttribute('aS', new THREE.BufferAttribute(aS, 1));
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false;
+  deform.push({ mesh:m, loc });
+  return m;
+}
+class Helix extends THREE.Curve {
+  constructor(r, s0, len, turnsPerMm, phase) { super(); Object.assign(this, { r, s0, len, k:turnsPerMm, phase }); }
+  getPoint(t, out = new V3()) {
+    const s = this.s0 + t * this.len, a = this.phase + 2 * Math.PI * this.k * (s - this.s0);
+    return out.set(this.r * Math.cos(a), s, this.r * Math.sin(a));
+  }
+}
+
+function build() {
+  scene.remove(world); world.traverse(o => { o.geometry?.dispose(); });
+  world = new THREE.Group(); scene.add(world);
+  gomos = []; spacers = []; deform = [];
+  D = derive();
+  // laje + disco
+  const slab = new THREE.Mesh(new THREE.CircleGeometry(2600, 64), matSlab);
+  slab.rotation.x = -Math.PI / 2; slab.position.y = -P.Hp; world.add(slab);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(P.Dd / 2, P.Dd / 2, P.hd, 72), matConcrete);
+  disc.position.y = -P.Hp + P.hd / 2; world.add(disc);
+  // piso elevado (tampo 18 mm) com furo com folga
+  const pDeck = new V3(D.B.x, 0, D.B.z).addScaledVector(D.dir0, D.sDeck);
+  const sh = new THREE.Shape(); const S = 700;
+  sh.moveTo(-S, -S); sh.lineTo(S, -S); sh.lineTo(S, S); sh.lineTo(-S, S); sh.lineTo(-S, -S);
+  const hole = new THREE.Path(); hole.absarc(pDeck.x, pDeck.z, D.ax.od / 2 + 10, 0, Math.PI * 2, true); sh.holes.push(hole);
+  const dg = new THREE.ExtrudeGeometry(sh, { depth:18, bevelEnabled:false, curveSegments:48 }); dg.rotateX(Math.PI / 2);
+  deckMesh = new THREE.Mesh(dg, matDeck); deckMesh.visible = P.deck; world.add(deckMesh);
+  // eixo (deformável): s de −emb até Lf
+  const r = D.ax.od / 2, tot = D.Lf + P.emb;
+  const cg = new THREE.CylinderGeometry(r, r, 1, 16, 120, false);
+  world.add(makeDeformable(cg, D.ax.metal ? matAxisAl : matAxisFV, y => -P.emb + (y + 0.5) * tot));
+  // fita
+  const s0 = D.sDeck + 5, len = P.L - 10;
+  if (P.fita === 'esp') {
+    const hx = new Helix(D.rLed, s0, len, P.voltas / D.g, 0);
+    const tg = new THREE.TubeGeometry(hx, Math.ceil(P.N * P.voltas * 28), 2.2, 5, false);
+    world.add(makeDeformable(tg, stripMat));
+  } else {
+    for (let j = 0; j < 3; j++) {
+      const a = j * 2 * Math.PI / 3;
+      const bg = new THREE.BoxGeometry(2.5, len, 10, 1, 80, 1);
+      bg.rotateY(-a); bg.translate(D.rLed * Math.cos(a), s0 + len / 2, D.rLed * Math.sin(a));
+      world.add(makeDeformable(bg, stripMat));
+    }
+  }
+  // gomos
+  for (let i = 0; i < P.N; i++) {
+    const uni = { ...U, uS0:{ value:D.sDeck + i * D.g }, uGain:{ value:1 } };
+    const m = new THREE.Mesh(latheGomo(i), new THREE.ShaderMaterial({
+      uniforms:uni, vertexShader:shellVS, fragmentShader:shellFS, transparent:true, depthWrite:false, side:THREE.DoubleSide }));
+    m.userData = { i, s0:D.sDeck + i * D.g }; m.renderOrder = 2; m.visible = P.shell;
+    world.add(m); gomos.push(m);
+  }
+  // espaçadores simbólicos nos nós (anel entre eixo e casca, na sobreposição)
+  for (let i = 1; i < P.N; i++) {
+    const ri = r + 0.5, rr = D.rSp(i) - P.wall - 0.3;
+    const pts = [new THREE.Vector2(ri, -2), new THREE.Vector2(rr, -2), new THREE.Vector2(rr, 2), new THREE.Vector2(ri, 2), new THREE.Vector2(ri, -2)];
+    const m = new THREE.Mesh(new THREE.LatheGeometry(pts, 48, P.cut ? Math.PI / 2 : 0, P.cut ? Math.PI : Math.PI * 2), matSpacer);
+    m.userData = { s:D.sDeck + i * D.g - P.esp / 2 }; m.visible = P.spc; m.renderOrder = 1;
+    world.add(m); spacers.push(m);
+  }
+  matAxisFV.needsUpdate = true;
+  updateGains(); pose(); stats();
+}
+
+const _a = new V3(), _b = new V3(), _q = new THREE.Quaternion(), Y = new V3(0, 1, 0);
+function pose() {
+  for (const d of deform) {
+    const pos = d.mesh.geometry.attributes.position, L = d.loc;
+    for (let k = 0; k < pos.count; k++) {
+      axisPoint(L[k * 3 + 1], _p);
+      _p.addScaledVector(D.u0, L[k * 3]).addScaledVector(D.w0, L[k * 3 + 2]);
+      pos.setXYZ(k, _p.x, _p.y, _p.z);
+    }
+    pos.needsUpdate = true;
+  }
+  for (const m of gomos) {
+    const s0 = m.userData.s0; axisPoint(s0, _a); axisPoint(s0 + D.g, _b);
+    _b.sub(_a).normalize(); _q.setFromUnitVectors(Y, _b);
+    m.position.copy(_a); m.quaternion.copy(_q);
+  }
+  for (const m of spacers) {
+    const s = m.userData.s; axisPoint(s - 5, _a); axisPoint(s + 5, _b);
+    _b.sub(_a).normalize(); _q.setFromUnitVectors(Y, _b);
+    axisPoint(s, m.position); m.quaternion.copy(_q);
+  }
+  axisPoint(D.sDeck + P.L * 0.5, glow.position);
+}
+function updateGains() {
+  for (const m of gomos) {
+    const i = m.userData.i;
+    m.material.uniforms.uGain.value = P.comp ? 1 : P.D0 / D.OD(i);   // sem compensação o topo fica mais claro
+  }
+}
+
+// ------------------------------------------------------------------ uniformidade (como calc/conicidade_v2.py)
+function uniformity(Rin, rLed, mode, pitch, dens) {
+  const sp = 1000 / dens, leds = [], nrm = [], span = 220;
+  if (mode === 'esp') {
+    const turn = Math.hypot(2 * Math.PI * rLed, pitch), n = Math.floor(2 * span / pitch * turn / sp);
+    for (let k = 0; k < n; k++) { const t = k * sp / turn * 2 * Math.PI, z = -span + t / (2 * Math.PI) * pitch;
+      leds.push([rLed * Math.cos(t), rLed * Math.sin(t), z]); nrm.push([Math.cos(t), Math.sin(t), 0]); }
+  } else {
+    for (let j = 0; j < 3; j++) { const a = 2 * Math.PI * j / 3;
+      for (let z = -span; z < span; z += sp) { leds.push([rLed * Math.cos(a), rLed * Math.sin(a), z]); nrm.push([Math.cos(a), Math.sin(a), 0]); } }
+  }
+  const per = mode === 'esp' ? pitch : sp, E = [];
+  for (let iz = 0; iz < 20; iz++) for (let it = 0; it < 72; it++) {
+    const th = it / 72 * 2 * Math.PI, z = -per + 2 * per * iz / 19, px = Rin * Math.cos(th), py = Rin * Math.sin(th), cx = Math.cos(th), cy = Math.sin(th);
+    let e = 0;
+    for (let k = 0; k < leds.length; k++) {
+      const vx = px - leds[k][0], vy = py - leds[k][1], vz = z - leds[k][2], d2 = vx * vx + vy * vy + vz * vz, d = Math.sqrt(d2);
+      const ce = (vx * nrm[k][0] + vy * nrm[k][1]) / d, ci = (vx * cx + vy * cy) / d;
+      if (ce > 0 && ci > 0) e += ce * ci / d2;
+    }
+    E.push(e);
+  }
+  const mn = Math.min(...E), mx = Math.max(...E), mean = E.reduce((a, b) => a + b, 0) / E.length, k = 0.3 / 0.7 * mean;
+  return (mn + k) / (mx + k);
+}
+
+// ------------------------------------------------------------------ números
+const nf = (v, d = 0) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits:d, maximumFractionDigits:d });
+let uniCache = { key:'', b:0, t:0 };
+function stats(live = false) {
+  const ax = D.ax, F = P.F, a = (P.hT - D.yClamp) / Math.cos(D.th) / 1000;
+  const top0 = vq(D.LfM) * 1000;
+  const topF = vF(D.LfM, F, a) * 1000;
+  const Mq = D.q * D.LfM ** 2 / 2, Mb = F * a + Mq;
+  const fsAx = ax.sig * D.I / D.c / Mb;
+  // juntas: curvatura na 1ª junta acima do piso
+  const xj = (D.sDeck + D.g) / 1000;
+  const Mj = F * Math.max(a - xj, 0) + D.q * (D.LfM - xj) ** 2 / 2;
+  const rot = Mj / D.EI * D.g / 1000;               // rad
+  const open = rot * D.OD(0) / 2, needClr = P.esp * rot / 2;
+  // disco: tombamento no pior sentido (empurrão a favor da inclinação)
+  const lever = (P.hT + P.Hp) / 1000;
+  const xcg = (D.LfM / 2) * Math.sin(D.th);
+  const W = (D.disc.m + D.mB) * G;
+  const Ftip = (W * P.Dd / 2e3 - D.mB * G * xcg) / lever;
+  // fita / alimentação
+  const dens = +P.dens, V = +P.volt, wLed = 0.24, rc = 0.05;
+  const Pw = dens * wLed * D.stripLen;
+  const runL = P.fita === 'esp' ? D.stripLen : P.L / 1000;        // comprimento de cada fita
+  const iPerM = dens * wLed / V;
+  const drop1 = iPerM * 2 * rc * runL ** 2 / 2, drop2 = drop1 / 4;
+  const lim = V === 24 ? 4 : 2;
+  const key = [P.fita, P.voltas, P.N, P.L, P.D0, P.dD, P.wall, dens, P.eixo].join('|');
+  if (key !== uniCache.key) {
+    const pr = D.pitch;
+    uniCache = { key, b:uniformity(D.OD(0) / 2 - P.wall, D.rLed, P.fita, pr, dens), t:uniformity(D.OD(P.N - 1) / 2 - P.wall, D.rLed, P.fita, pr, dens) };
+  }
+  const printH = D.g + P.esp;
+  const cls = (ok) => ok ? 'ok' : 'bad';
+  const now = live && T.A !== 0 ? `<tr><td>Topo agora (toque)</td><td>${nf(T.A * topF, 0)} mm</td></tr>` : '';
+  document.getElementById('stats').innerHTML = `<table>
+  <tr class="h"><td colspan="2">Bambu</td></tr>
+  <tr><td>Gomo (corpo)</td><td>${nf(D.g, 1)} mm</td></tr>
+  <tr><td>Altura de impressão (corpo + espiga)</td><td class="${cls(printH <= 256)}">${nf(printH, 1)} mm</td></tr>
+  <tr><td>Ø base → topo</td><td>${nf(D.OD(0))} → ${nf(D.OD(P.N - 1))} mm</td></tr>
+  <tr><td>Massa das cascas (PETG)</td><td>${nf(D.mShell, 2)} kg</td></tr>
+  <tr><td>Massa do bambu (eixo + cascas + fita/cabos)</td><td>${nf(D.mB, 2)} kg</td></tr>
+  <tr class="h"><td colspan="2">Eixo — ${ax.nome}</td></tr>
+  <tr><td>Flecha no topo pela inclinação</td><td>${nf(top0)} mm</td></tr>
+  <tr><td>Topo com toque de ${F} N a ${nf(P.hT)} mm</td><td>${nf(topF)} mm</td></tr>
+  ${now}
+  <tr><td>1ª frequência (balanço)</td><td>${nf(D.f1, 2)} Hz</td></tr>
+  <tr><td>FS do tubo com ${F} N</td><td class="${cls(fsAx >= 3)}">${nf(fsAx, 1)}</td></tr>
+  <tr><td>Giro na 1ª junta</td><td>${nf(rot / DEG, 2)}°</td></tr>
+  <tr><td>Abertura da junta (lado tracionado)</td><td>${nf(open, 2)} mm</td></tr>
+  <tr><td>Folga radial necessária / adotada</td><td class="${cls(needClr <= P.folga)}">${nf(needClr, 2)} / ${nf(P.folga, 1)} mm</td></tr>
+  <tr class="h"><td colspan="2">Base — disco Ø${P.Dd} × ${P.hd}</td></tr>
+  <tr><td>Massa do disco (2200 kg/m³)</td><td>${nf(D.disc.m)} kg</td></tr>
+  <tr><td>Força a ${nf(P.hT)} mm que tomba (pior sentido)</td><td>${nf(Ftip)} N</td></tr>
+  <tr><td>FS ao tombamento com ${F} N</td><td class="${cls(Ftip / F >= 1.5)}">${nf(Ftip / F, 2)}</td></tr>
+  <tr class="h"><td colspan="2">Fita — ${P.fita === 'esp' ? `espiral, passo ${nf(D.pitch, 2)} mm` : '3 paralelas'}</td></tr>
+  <tr><td>Fita por bambu / 21 bambus</td><td>${nf(D.stripLen, 1)} / ${nf(D.stripLen * 21)} m</td></tr>
+  <tr><td>Uniformidade U base / topo</td><td>${nf(uniCache.b, 2)} / ${nf(uniCache.t, 2)}</td></tr>
+  <tr><td>Potência branco total, por bambu / 21</td><td>${nf(Pw)} W / ${nf(Pw * 21 / 1000, 1)} kW</td></tr>
+  <tr><td>Queda ${V} V só na base</td><td class="${cls(drop1 <= lim)}">${nf(drop1, 2)} V</td></tr>
+  <tr><td>Queda ${V} V base + topo</td><td class="${cls(drop2 <= lim)}">${nf(drop2, 2)} V</td></tr>
+  </table>
+  <div class="note">U: 1 = uniforme (≥0,85 ≈ “lâmpada de tubo”). Potência com ${wLed} W/LED, fita ${rc} Ω/m por condutor.</div>`;
+}
+
+// ------------------------------------------------------------------ luz (máquina de estados)
+const LS = { phase:'off', t:0, level:0 };
+function trigger() {
+  if (LS.phase === 'off') { LS.phase = 'subindo'; LS.t = 0; U.uFill.value = D.sDeck - U.uSoft.value; }
+  else if (LS.phase === 'apagando') { LS.phase = 'subindo'; LS.t = P.efeito === 'fade' ? LS.level * P.tUp : P.tUp; }
+  else if (LS.phase === 'aceso') LS.t = 0;
+}
+function lightStep(dt) {
+  const top = D.Lf + 400;
+  if (LS.phase === 'subindo') {
+    LS.t += dt; const k = Math.min(LS.t / P.tUp, 1);
+    if (P.efeito === 'sobe') { LS.level = 1; U.uFill.value = D.sDeck - U.uSoft.value + k * (P.L + 2 * U.uSoft.value); }
+    else { LS.level = k * k * (3 - 2 * k); U.uFill.value = top; }
+    if (k >= 1) { LS.phase = 'aceso'; LS.t = 0; }
+  } else if (LS.phase === 'aceso') {
+    LS.t += dt; LS.level = 1; U.uFill.value = top;
+    if (LS.t >= P.tHold) { LS.phase = 'apagando'; LS.t = 0; }
+  } else if (LS.phase === 'apagando') {
+    LS.t += dt; LS.level = Math.max(1 - LS.t / P.tDown, 0); U.uFill.value = top;
+    if (LS.level <= 0) { LS.phase = 'off'; LS.level = 0; }
+  }
+  U.uLevel.value = LS.level;
+  const vis = P.efeito === 'sobe' && LS.phase === 'subindo' ? Math.min(LS.t / P.tUp, 1) : 1;
+  glow.intensity = LS.level * vis * (P.dark ? 2.2 : 0.8);
+}
+
+// ------------------------------------------------------------------ interação
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+function pressAt(s, dirH) {
+  T.a = Math.max(s, 1) / 1000;
+  const h = dirH.clone().setY(0).normalize();
+  T.nF.copy(h).addScaledVector(D.dir0, -h.dot(D.dir0)).normalize();
+  T.pressed = true; T.rel = false; trigger();
+}
+function release() { if (!T.pressed) return; T.pressed = false; T.rel = true; T.tRel = 0; T.Arel = T.A; }
+renderer.domElement.addEventListener('pointerdown', e => {
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(gomos.filter(m => m.visible), false)[0];
+  if (!hit) return;
+  e.stopImmediatePropagation();
+  const s = hit.point.clone().sub(D.B).dot(D.dir0);
+  pressAt(Math.min(Math.max(s, D.sDeck + 50), D.Lf), ray.ray.direction);
+}, true);
+addEventListener('pointerup', release);
+addEventListener('pointercancel', release);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.target.set(0, 1250, 0); orbit.enableDamping = true; orbit.update();
+controls.ref = orbit;
+
+document.getElementById('btnTouch').onclick = () => {
+  const s = (P.hT - D.yClamp) / Math.cos(D.th);
+  pressAt(s, new V3(Math.cos(D.ph), 0, Math.sin(D.ph)));   // a favor da inclinação (pior caso)
+  setTimeout(release, 700);
+};
+document.getElementById('btnOff').onclick = () => { if (LS.phase !== 'off') { LS.phase = 'apagando'; LS.t = (1 - LS.level) * P.tDown; } };
+
+function touchStep(dt) {
+  if (T.pressed) T.A += (1 - T.A) * (1 - Math.exp(-dt / 0.15));
+  else if (T.rel) {
+    T.tRel += dt; const w = 2 * Math.PI * D.f1, z = 0.04;
+    T.A = T.Arel * Math.exp(-z * w * T.tRel) * Math.cos(w * Math.sqrt(1 - z * z) * T.tRel);
+    if (Math.abs(T.Arel * Math.exp(-z * w * T.tRel)) < 0.002) { T.A = 0; T.rel = false; }
+  }
+}
+
+// ------------------------------------------------------------------ parâmetros → cena
+function applyLook() {
+  scene.background = new THREE.Color(P.dark ? 0x0d0e11 : 0xdfe3e8);
+  hemi.intensity = P.dark ? 0.35 : 1.1; sun.intensity = P.dark ? 0.35 : 1.3;
+  U.uBase.value.set(P.dark ? '#8d897f' : '#ece7da');
+  bloom.enabled = P.bloom; bloom.threshold = P.dark ? 0.6 : 0.85;
+}
+function onParam(k) {
+  if (GEOM_KEYS.has(k)) { build(); return; }
+  if (k === 'cor') { U.uColor.value.set(P.cor); glow.color.set(P.cor); }
+  if (k === 'op') U.uOpacity.value = P.op;
+  if (k === 'shell') gomos.forEach(m => m.visible = P.shell);
+  if (k === 'spc') spacers.forEach(m => m.visible = P.spc);
+  if (k === 'deck' && deckMesh) deckMesh.visible = P.deck;
+  if (k === 'dark' || k === 'bloom') applyLook();
+  if (k === 'comp') updateGains();
+  stats();
+}
+
+applyLook(); glow.color.set(P.cor); build();
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+const clock = new THREE.Clock(); let statT = 0;
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.25);
+  const moving = T.pressed || T.rel || T.A !== 0;
+  touchStep(dt); lightStep(dt);
+  if (moving) { pose(); statT += dt; if (statT > 0.2) { stats(true); statT = 0; } }
+  orbit.update();
+  composer.render();
+  requestAnimationFrame(loop);
+}
+loop();
+window.__sim = { P, get D() { return D; }, T, LS, build, stats, camera, orbit, onParam, trigger };
+</script>
+</body>
+</html>
