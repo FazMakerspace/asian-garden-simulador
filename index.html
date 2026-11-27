@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asian Garden · simulador V3 · OS-2026-0974</title>
+<title>Asian Garden · simulador V4 · OS-2026-0974</title>
 <style>
   :root { --bg:#14161a; --pn:#1d2026ee; --tx:#e6e6e6; --mu:#9aa0a8; --ac:#ffb060; --bad:#ff6b6b; --ok:#7bd88f; }
   * { box-sizing:border-box; }
@@ -46,7 +46,7 @@
 <body>
 <div id="view"></div>
 <div id="panel">
-  <h1>Asian Garden — simulador V3</h1>
+  <h1>Asian Garden — simulador V4</h1>
   <div class="sub">OS-2026-0974 · MIR · luminária interativa (1 bambu)</div>
   <div id="controls"></div>
   <div class="note">Modelos simplificados: viga engastada no disco, com forma inicial em arco (sai da base no ângulo de saída e chega ao topo no ângulo do topo), LED Lambertiano, reflexão interna ρ = 0,3. Espaçador representado só como anel. Valores de fita e materiais típicos — conferir no fornecedor.</div>
@@ -99,17 +99,19 @@ const DEF = [
   { sec:'Eixo estrutural' },
   { k:'eixo', label:'Tubo', type:'select', opts:{ fv:AXES.fv.nome, a61:AXES.a61.nome, a63:AXES.a63.nome }, v:'fv' },
   { sec:'Base' },
-  { k:'Dch',  label:'Disco de chapa de aço — Ø', unit:'mm', min:400, max:1000, step:10, v:700 },
+  { k:'Dch',  label:'Disco de chapa de aço — Ø', unit:'mm', min:400, max:1000, step:10, v:600 },
   { k:'tch',  label:'Espessura da chapa', type:'select', opts:{ '3.18':'1/8" (3,2 mm)', '4.76':'3/16" (4,8 mm)', '6.35':'1/4" (6,4 mm)' }, v:'3.18' },
   { k:'hs',   label:'Luva (tubo de aço Ø38,1×2) — altura', unit:'mm', min:100, max:250, step:5, v:150 },
   { k:'emb',  label:'Eixo encaixado na luva', unit:'mm', min:50, max:240, step:5, v:140 },
-  { k:'lastro',label:'Lastro sobre a chapa', type:'select', opts:{ aco:'barras de aço 2" (50,8) quadradas', areia:'sacos de areia' }, v:'aco' },
+  { k:'lastro',label:'Lastro sobre a chapa', type:'select', opts:{ nenhum:'sem lastro', aco:'barras de aço 2" (50,8) quadradas', areia:'sacos de areia' }, v:'nenhum' },
   { k:'nBar', label:'Barras de aço (lastro)', unit:'', min:0, max:24, step:1, v:8 },
   { k:'lBar', label:'Comprimento de cada barra', unit:'mm', min:200, max:900, step:10, v:600 },
   { k:'nSac', label:'Sacos de areia (lastro)', unit:'', min:0, max:12, step:1, v:4 },
   { k:'kgSac',label:'Massa por saco', unit:'kg', min:5, max:30, step:1, v:20 },
   { k:'Hp',   label:'Piso elevado (laje → piso acabado)', unit:'mm', min:170, max:400, step:5, v:200 },
-  { k:'rede', label:'Bases interligadas por metalon (rede)', type:'check', v:true },
+  { k:'nSap', label:'Sapatas radiais de metalon 30×30', type:'select', opts:{ 0:'nenhuma', 3:'3 sapatas', 4:'4 sapatas', 6:'6 sapatas' }, v:'0' },
+  { k:'rSap', label:'Alcance das sapatas (do centro)', unit:'mm', min:350, max:1000, step:10, v:550 },
+  { k:'rede', label:'Bases interligadas por metalon (rede)', type:'check', v:false },
   { k:'metM', label:'Metalon 30×30 da rede, por base', unit:'m', min:0, max:6, step:0.5, v:2 },
   { sec:'Fita e luz' },
   { k:'fita', label:'Arranjo', type:'select', opts:{ esp:'espiral (1 fita)', par:'3 paralelas (mesmo sinal)' }, v:'esp' },
@@ -135,7 +137,7 @@ const DEF = [
   { k:'bloom',label:'Brilho (bloom)', type:'check', v:true },
 ];
 const P = {};
-const GEOM_KEYS = new Set(['L','N','D0','dD','wall','esp','folga','tilt','tiltTop','az','eixo','Dch','tch','hs','lastro','nBar','lBar','nSac','kgSac','rede','Hp','emb','fita','voltas','cut']);
+const GEOM_KEYS = new Set(['L','N','D0','dD','wall','esp','folga','tilt','tiltTop','az','eixo','Dch','tch','hs','lastro','nBar','lBar','nSac','kgSac','nSap','rSap','rede','Hp','emb','fita','voltas','cut']);
 
 // ------------------------------------------------------------------ UI
 const ctl = document.getElementById('controls');
@@ -312,7 +314,13 @@ function derive() {
   const barKg = bars.length ? bars.reduce((t, b) => t + b.L, 0) / 1000 * barKgM / bars.length : 0;
   let bagH, layers;
   if (P.lastro === 'aco') { base.ballast = bars.length * barKg; bagH = 50.8; layers = bars.length ? bars[bars.length - 1].layer + 1 : 0; }
-  else { base.ballast = P.nSac * P.kgSac; bagH = P.kgSac / 1600 / (0.38 * 0.28) * 1000; layers = Math.ceil(P.nSac / 4); }
+  else if (P.lastro === 'areia') { base.ballast = P.nSac * P.kgSac; bagH = P.kgSac / 1600 / (0.38 * 0.28) * 1000; layers = Math.ceil(P.nSac / 4); }
+  else { base.ballast = 0; bagH = 0; layers = 0; }
+  // sapatas radiais: braços de metalon 30×30×1,2 (1,06 kg/m) do disco até o alcance rSap
+  const nSap = +P.nSap, sapLen = nSap ? Math.max(0, P.rSap - P.Dch / 2 + 50) / 1000 : 0;
+  base.sap = nSap * sapLen * 1.06; base.steel += base.sap;
+  // raio de tombamento: o disco, ou o círculo inscrito no polígono das pontas das sapatas (pior direção)
+  base.rTip = Math.max(P.Dch / 2, nSap >= 3 ? P.rSap * Math.cos(Math.PI / nSap) : 0);
   base.sand = base.ballast; base.m = base.steel + base.ballast;
   const d = { ax, th, thT, ph, hz, w0, yClamp, sDeck, Lf, LfM, g, OD, rSp, A, I, EI, c:ro, mShell, mAxis, mExtra, mB, mu, f1,
               rLed, pitch, stripLen, base, bagH, layers, barKg, barsPerLayer, bars, emb, tch, B0, B, ds, r0, t0, fu, angle };
@@ -433,6 +441,12 @@ function buildBase() {
     m.rotation.y = -ang; world.add(m);
   }
   // rede de metalon 30×30 até as bases vizinhas (simbólica)
+  for (let j = 0; j < +P.nSap; j++) {
+    const len = Math.max(0, P.rSap - a / 2 + 50), ang = j * 2 * Math.PI / +P.nSap + D.ph;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 30, 30), matMetalon);
+    const rr = a / 2 - 50 + len / 2;
+    m.position.set(rr * Math.cos(ang), yb + 15, rr * Math.sin(ang)); m.rotation.y = -ang; world.add(m);
+  }
   if (P.rede) for (let j = 0; j < 4; j++) {
     const len = 600, ang = j * Math.PI / 2;
     const m = new THREE.Mesh(new THREE.BoxGeometry(len, 30, 30), matMetalon);
@@ -568,7 +582,7 @@ function stats(live = false) {
   let xcg = 0;
   for (let k = 1; k <= NSEG; k++) xcg += (D.r0[k].x + D.ug.u[k * 3]) * D.hz.x + (D.r0[k].z + D.ug.u[k * 3 + 2]) * D.hz.z;
   xcg = xcg / NSEG / 1000;                          // m, CG do bambu em planta
-  const half = P.Dch / 2e3;
+  const half = D.base.rTip / 1e3;
   const W = (D.base.m + D.mB) * G;
   const Ftip = (W * half - D.mB * G * xcg) / lever;
   const needKg = Math.max(0, ((1.5 * F * lever + D.mB * G * xcg) / half) / G - D.base.steel - D.mB);
@@ -614,9 +628,10 @@ function stats(live = false) {
   <tr><td>Giro na 1ª junta</td><td>${nf(rot / DEG, 2)}°</td></tr>
   <tr><td>Abertura da junta (lado tracionado)</td><td>${nf(open, 2)} mm</td></tr>
   <tr><td>Folga radial necessária / adotada</td><td class="${cls(needClr <= P.folga)}">${nf(needClr, 2)} / ${nf(P.folga, 1)} mm</td></tr>
-  <tr class="h"><td colspan="2">Base — disco de chapa Ø${P.Dch} ${P.tch === '3.18' ? '1/8"' : P.tch === '4.76' ? '3/16"' : '1/4"'} + ${P.lastro === 'aco' ? P.nBar + ' barras' : P.nSac + ' sacos'}</td></tr>
-  <tr><td>Aço (chapa + luva + mãos-francesas)</td><td>${nf(D.base.steel, 1)} kg</td></tr>
-  <tr><td>Lastro (${P.lastro === 'aco' ? D.bars.length + ' barras, ' + nf(D.barKg, 1) + ' kg/barra méd.' : 'areia'}) — altura ${nf(D.layers * D.bagH)} mm</td><td>${nf(D.base.ballast)} kg</td></tr>
+  <tr class="h"><td colspan="2">Base — disco de chapa Ø${P.Dch} ${P.tch === '3.18' ? '1/8"' : P.tch === '4.76' ? '3/16"' : '1/4"'} + ${P.lastro === 'aco' ? P.nBar + ' barras' : P.lastro === 'areia' ? P.nSac + ' sacos' : 'sem lastro'}${+P.nSap ? ' + ' + P.nSap + ' sapatas' : ''}</td></tr>
+  <tr><td>Aço (chapa + luva + mãos-francesas${+P.nSap ? ' + sapatas' : ''})</td><td>${nf(D.base.steel, 1)} kg</td></tr>
+  <tr><td>Raio de apoio contra tombamento</td><td>${nf(D.base.rTip)} mm</td></tr>
+  <tr><td>Lastro (${P.lastro === 'aco' ? D.bars.length + ' barras, ' + nf(D.barKg, 1) + ' kg/barra méd.' : P.lastro === 'areia' ? 'areia' : 'nenhum'}) — altura ${nf(D.layers * D.bagH)} mm</td><td>${nf(D.base.ballast)} kg</td></tr>
   <tr><td>Força a ${nf(P.hT)} mm que tomba (pior sentido)</td><td>${nf(Ftip)} N</td></tr>
   <tr><td>Lastro p/ FS 1,5 com ${F} N / com 150 N (base isolada)</td><td>${nf(needKg)} / ${nf(needKgLean)} kg</td></tr>
   <tr><td>Chapa sem nervura junto à luva: FS (estimativa)</td><td class="${cls(fsPl >= 1.5)}">${nf(fsPl, 1)}</td></tr>
