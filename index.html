@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asian Garden · simulador V2 · OS-2026-0974</title>
+<title>Asian Garden · simulador V3 · OS-2026-0974</title>
 <style>
   :root { --bg:#14161a; --pn:#1d2026ee; --tx:#e6e6e6; --mu:#9aa0a8; --ac:#ffb060; --bad:#ff6b6b; --ok:#7bd88f; }
   * { box-sizing:border-box; }
@@ -46,7 +46,7 @@
 <body>
 <div id="view"></div>
 <div id="panel">
-  <h1>Asian Garden — simulador V2</h1>
+  <h1>Asian Garden — simulador V3</h1>
   <div class="sub">OS-2026-0974 · MIR · luminária interativa (1 bambu)</div>
   <div id="controls"></div>
   <div class="note">Modelos simplificados: viga engastada no disco, com forma inicial em arco (sai da base no ângulo de saída e chega ao topo no ângulo do topo), LED Lambertiano, reflexão interna ρ = 0,3. Espaçador representado só como anel. Valores de fita e materiais típicos — conferir no fornecedor.</div>
@@ -59,6 +59,7 @@
   <button class="main" id="btnTouch">Tocar</button>
   <button id="btnOff">Apagar</button>
 </div>
+
 
 <script type="importmap">
 { "imports": {
@@ -73,6 +74,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V3 = THREE.Vector3, DEG = Math.PI / 180, G = 9.81;
 
@@ -97,10 +99,18 @@ const DEF = [
   { sec:'Eixo estrutural' },
   { k:'eixo', label:'Tubo', type:'select', opts:{ fv:AXES.fv.nome, a61:AXES.a61.nome, a63:AXES.a63.nome }, v:'fv' },
   { sec:'Base' },
-  { k:'Dd',   label:'Ø do disco de cimento', unit:'mm', min:300, max:900, step:10, v:650 },
-  { k:'hd',   label:'Altura do disco', unit:'mm', min:100, max:250, step:5, v:150 },
+  { k:'Dch',  label:'Disco de chapa de aço — Ø', unit:'mm', min:400, max:1000, step:10, v:700 },
+  { k:'tch',  label:'Espessura da chapa', type:'select', opts:{ '3.18':'1/8" (3,2 mm)', '4.76':'3/16" (4,8 mm)', '6.35':'1/4" (6,4 mm)' }, v:'3.18' },
+  { k:'hs',   label:'Luva (tubo de aço Ø38,1×2) — altura', unit:'mm', min:100, max:250, step:5, v:150 },
+  { k:'emb',  label:'Eixo encaixado na luva', unit:'mm', min:50, max:240, step:5, v:140 },
+  { k:'lastro',label:'Lastro sobre a chapa', type:'select', opts:{ aco:'barras de aço 2" (50,8) quadradas', areia:'sacos de areia' }, v:'aco' },
+  { k:'nBar', label:'Barras de aço (lastro)', unit:'', min:0, max:24, step:1, v:8 },
+  { k:'lBar', label:'Comprimento de cada barra', unit:'mm', min:200, max:900, step:10, v:600 },
+  { k:'nSac', label:'Sacos de areia (lastro)', unit:'', min:0, max:12, step:1, v:4 },
+  { k:'kgSac',label:'Massa por saco', unit:'kg', min:5, max:30, step:1, v:20 },
   { k:'Hp',   label:'Piso elevado (laje → piso acabado)', unit:'mm', min:170, max:400, step:5, v:200 },
-  { k:'emb',  label:'Tubo embutido no disco', unit:'mm', min:50, max:140, step:5, v:120 },
+  { k:'rede', label:'Bases interligadas por metalon (rede)', type:'check', v:true },
+  { k:'metM', label:'Metalon 30×30 da rede, por base', unit:'m', min:0, max:6, step:0.5, v:2 },
   { sec:'Fita e luz' },
   { k:'fita', label:'Arranjo', type:'select', opts:{ esp:'espiral (1 fita)', par:'3 paralelas (mesmo sinal)' }, v:'esp' },
   { k:'voltas',label:'Voltas da espiral por gomo', unit:'', min:4, max:12, step:1, v:8 },
@@ -125,7 +135,7 @@ const DEF = [
   { k:'bloom',label:'Brilho (bloom)', type:'check', v:true },
 ];
 const P = {};
-const GEOM_KEYS = new Set(['L','N','D0','dD','wall','esp','folga','tilt','tiltTop','az','eixo','Dd','hd','Hp','emb','fita','voltas','cut']);
+const GEOM_KEYS = new Set(['L','N','D0','dD','wall','esp','folga','tilt','tiltTop','az','eixo','Dch','tch','hs','lastro','nBar','lBar','nSac','kgSac','rede','Hp','emb','fita','voltas','cut']);
 
 // ------------------------------------------------------------------ UI
 const ctl = document.getElementById('controls');
@@ -219,7 +229,10 @@ const stripFS = `
   }`;
 const stripMat = new THREE.ShaderMaterial({ uniforms:U, vertexShader:stripVS, fragmentShader:stripFS });
 
-const matConcrete = new THREE.MeshStandardMaterial({ color:0x9b9a95, roughness:0.95 });
+const matSteel = new THREE.MeshStandardMaterial({ color:0x5d636b, roughness:0.5, metalness:0.6 });
+const matBallast = new THREE.MeshStandardMaterial({ color:0x7a6f62, roughness:0.7, metalness:0.4 });
+const matSand = new THREE.MeshStandardMaterial({ color:0xb9a578, roughness:1 });
+const matMetalon = new THREE.MeshStandardMaterial({ color:0x55595f, roughness:0.5, metalness:0.6 });
 const matSlab = new THREE.MeshStandardMaterial({ color:0x3a3b3e, roughness:1 });
 const matDeck = new THREE.MeshStandardMaterial({ color:0x6b5640, roughness:0.85, transparent:true, opacity:0.55 });
 const matAxisFV = new THREE.MeshStandardMaterial({ color:0xd8d2a8, roughness:0.5 });
@@ -232,7 +245,7 @@ let D = null;                      // derivados
 let gomos = [], spacers = [], deform = [], deckMesh = null;
 
 // ------------------------------------------------------------------ física
-// Viga em balanço engastada no disco, com forma inicial CURVA: sai da base com o ângulo
+// Viga em balanço engastada no topo da luva da base, com forma inicial CURVA: sai da base com o ângulo
 // P.tilt (reto até o piso) e o ângulo cresce linearmente até P.tiltTop no topo (arco de
 // raio constante). Flechas por integração numérica (pequenos deslocamentos):
 // M(s) = Σ (r_j − r(s)) × f_j  →  κ = M/EI  →  giro θ(s) = ∫κ  →  u(s) = ∫ θ × t.
@@ -243,11 +256,14 @@ function derive() {
   const hz = new V3(Math.cos(ph), 0, Math.sin(ph));          // sentido da inclinação, em planta
   const w0 = new V3(-Math.sin(ph), 0, Math.cos(ph));          // normal ao plano da curva
   const tanAt = a => new V3(Math.sin(a) * Math.cos(ph), Math.cos(a), Math.sin(a) * Math.sin(ph));
-  const yClamp = -P.Hp + P.hd;
-  const sDeck = (P.Hp - P.hd) / Math.cos(th);
+  const tch = +P.tch, emb = Math.min(P.emb, P.hs - 5);
+  const B0 = new V3(0, -P.Hp + tch, 0);                       // centro da chapa (face de cima)
+  const Bc = B0.clone().addScaledVector(tanAt(th), P.hs);      // topo da luva = engaste
+  const yClamp = Bc.y;
+  const sDeck = -Bc.y / Math.cos(th);
   const Lf = sDeck + P.L;                           // mm, comprimento livre (engaste no disco → topo)
   const angle = s => s <= sDeck ? th : th + (thT - th) * Math.min((s - sDeck) / P.L, 1);
-  const B = new V3(0, yClamp, 0);
+  const B = Bc;
   const ds = Lf / NSEG, r0 = [B.clone()], t0 = [], fu = [];
   for (let k = 0; k <= NSEG; k++) {
     const t = tanAt(angle(k * ds)); t0.push(t); fu.push(new V3().crossVectors(t, w0).normalize());
@@ -265,7 +281,7 @@ function derive() {
     const sp = i > 0 ? Math.PI * 2 * rSp(i) * P.esp * P.wall : 0;
     mShell += (body + sp) * 1.27e-3 / 1000;         // kg
   }
-  const mAxis = A * ax.rho * (Lf + P.emb) / 1000, mExtra = 0.6;
+  const mAxis = A * ax.rho * (Lf + emb) / 1000, mExtra = 0.6;
   const mB = mAxis + mShell + mExtra;
   const LfM = Lf / 1000, mu = mB / LfM;
   const f1 = (1.875 ** 2 / (2 * Math.PI)) * Math.sqrt(EI / (mu * LfM ** 4));
@@ -273,9 +289,33 @@ function derive() {
   const rLed = P.fita === 'esp' ? ax.od / 2 + 1.5 : ax.od / 2 + 3.5;
   const pitch = g / P.voltas;
   const stripLen = P.fita === 'esp' ? P.N * P.voltas * Math.hypot(2 * Math.PI * rLed, pitch) / 1000 : 3 * P.L / 1000;
-  const disc = { m: 2200 * Math.PI * (P.Dd / 2e3) ** 2 * (P.hd / 1e3) };
+  // base: chapa + luva Ø38,1×2 + 4 mãos-francesas 100×100 (chapa 1/8") + sacos de areia
+  const STEEL = 7850;
+  const base = { plate: STEEL * Math.PI * (P.Dch / 2e3) ** 2 * tch / 1e3,
+                 sleeve: STEEL * Math.PI * (38.1 - 2) * 2 * P.hs * 1e-9,
+                 gus: STEEL * 4 * 0.5 * 0.1 * 0.1 * 3.18e-3 };
+  base.steel = base.plate + base.sleeve + base.gus;
+  // lastro: barras quadradas de aço 2" (20,3 kg/m) em fileiras dos dois lados da luva, ou sacos de areia
+  // fileiras dos dois lados da luva; cada barra limitada pela corda do disco (−20 mm)
+  const R = P.Dch / 2, rows = [];
+  for (let z = 90 + 25.4; z + 25.4 < R; z += 60.8) {
+    const chord = 2 * Math.sqrt(R * R - (z + 25.4) ** 2) - 20;
+    if (chord >= 200) rows.push({ z, L: Math.min(P.lBar, chord) });
+  }
+  const barsPerLayer = Math.max(2, 2 * rows.length);
+  const bars = [];
+  for (let k = 0; k < P.nBar && rows.length; k++) {
+    const layer = Math.floor(k / barsPerLayer), q = k % barsPerLayer, row = rows[q >> 1];
+    bars.push({ layer, z: (q % 2 ? -1 : 1) * row.z, L: row.L });
+  }
+  const barKgM = STEEL * 0.0508 ** 2;                          // 20,3 kg/m
+  const barKg = bars.length ? bars.reduce((t, b) => t + b.L, 0) / 1000 * barKgM / bars.length : 0;
+  let bagH, layers;
+  if (P.lastro === 'aco') { base.ballast = bars.length * barKg; bagH = 50.8; layers = bars.length ? bars[bars.length - 1].layer + 1 : 0; }
+  else { base.ballast = P.nSac * P.kgSac; bagH = P.kgSac / 1600 / (0.38 * 0.28) * 1000; layers = Math.ceil(P.nSac / 4); }
+  base.sand = base.ballast; base.m = base.steel + base.ballast;
   const d = { ax, th, thT, ph, hz, w0, yClamp, sDeck, Lf, LfM, g, OD, rSp, A, I, EI, c:ro, mShell, mAxis, mExtra, mB, mu, f1,
-              rLed, pitch, stripLen, disc, B, ds, r0, t0, fu, angle };
+              rLed, pitch, stripLen, base, bagH, layers, barKg, barsPerLayer, bars, emb, tch, B0, B, ds, r0, t0, fu, angle };
   return d;
 }
 
@@ -360,16 +400,56 @@ class Helix extends THREE.Curve {
   }
 }
 
+
+function buildBase() {
+  const t = D.tch, a = P.Dch, yb = -P.Hp;
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(a / 2, a / 2, t, 96), matSteel);
+  plate.position.y = yb + t / 2; world.add(plate);
+  // luva inclinada no ângulo de saída
+  const dir = D.t0[0], sl = new THREE.Mesh(new THREE.CylinderGeometry(19.05, 19.05, P.hs, 28), matSteel);
+  sl.position.copy(D.B0).addScaledVector(dir, P.hs / 2); sl.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); world.add(sl);
+  // 4 mãos-francesas 100×100 (chapa 1/8")
+  const tri = new THREE.Shape(); tri.moveTo(0, 0); tri.lineTo(100, 0); tri.lineTo(0, 100); tri.lineTo(0, 0);
+  for (let j = 0; j < 4; j++) {
+    const gg = new THREE.ExtrudeGeometry(tri, { depth:3.18, bevelEnabled:false }); gg.translate(17, 0, -1.59);
+    const m = new THREE.Mesh(gg, matSteel); m.rotation.y = j * Math.PI / 2 + D.ph; m.position.copy(D.B0); world.add(m);
+  }
+  // lastro de barras de aço: fileiras paralelas a x, dos dois lados da luva
+  if (P.lastro === 'aco') {
+    for (const b of D.bars) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b.L, 50.8, 50.8), matBallast);
+      m.position.set(0, yb + t + 50.8 * (b.layer + 0.5), b.z); world.add(m);
+    }
+  }
+  // sacos de areia em catavento (4 por camada)
+  const bw = 380, bd = 280, h = D.bagH, c = 60;
+  if (P.lastro === 'areia') for (let k = 0; k < P.nSac; k++) {
+    const layer = Math.floor(k / 4), q = k % 4;
+    const g = new RoundedBoxGeometry(bw, h * 0.95, bd, 3, Math.min(30, h * 0.3));
+    const m = new THREE.Mesh(g, matSand);
+    // catavento: cada saco ocupa um quadrante, girado 90° do anterior
+    const cx = -c + bw / 2, cz = c + bd / 2, ang = q * Math.PI / 2;
+    m.position.set(cx * Math.cos(ang) - cz * Math.sin(ang), yb + t + h * (layer + 0.5), cx * Math.sin(ang) + cz * Math.cos(ang));
+    m.rotation.y = -ang; world.add(m);
+  }
+  // rede de metalon 30×30 até as bases vizinhas (simbólica)
+  if (P.rede) for (let j = 0; j < 4; j++) {
+    const len = 600, ang = j * Math.PI / 2;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 30, 30), matMetalon);
+    const rr = a / 2 + len / 2 - 40;
+    m.position.set(rr * Math.cos(ang), yb + t + 15, rr * Math.sin(ang)); m.rotation.y = -ang; world.add(m);
+  }
+}
+
 function build() {
   scene.remove(world); world.traverse(o => { o.geometry?.dispose(); });
   world = new THREE.Group(); scene.add(world);
   gomos = []; spacers = []; deform = [];
   D = derive(); D.ug = solve(D, true); T.sol = null; T.A = 0;
-  // laje + disco
+  // laje + base metálica
   const slab = new THREE.Mesh(new THREE.CircleGeometry(2600, 64), matSlab);
   slab.rotation.x = -Math.PI / 2; slab.position.y = -P.Hp; world.add(slab);
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(P.Dd / 2, P.Dd / 2, P.hd, 72), matConcrete);
-  disc.position.y = -P.Hp + P.hd / 2; world.add(disc);
+  buildBase();
   // piso elevado (tampo 18 mm) com furo com folga
   const pDeck = D.B.clone().addScaledVector(D.t0[0], D.sDeck);
   const sh = new THREE.Shape(); const S = 700;
@@ -378,9 +458,9 @@ function build() {
   const dg = new THREE.ExtrudeGeometry(sh, { depth:18, bevelEnabled:false, curveSegments:48 }); dg.rotateX(Math.PI / 2);
   deckMesh = new THREE.Mesh(dg, matDeck); deckMesh.visible = P.deck; world.add(deckMesh);
   // eixo (deformável): s de −emb até Lf
-  const r = D.ax.od / 2, tot = D.Lf + P.emb;
+  const r = D.ax.od / 2, tot = D.Lf + D.emb;
   const cg = new THREE.CylinderGeometry(r, r, 1, 16, 120, false);
-  world.add(makeDeformable(cg, D.ax.metal ? matAxisAl : matAxisFV, y => -P.emb + (y + 0.5) * tot));
+  world.add(makeDeformable(cg, D.ax.metal ? matAxisAl : matAxisFV, y => -D.emb + (y + 0.5) * tot));
   // fita
   const s0 = D.sDeck + 5, len = P.L - 10;
   if (P.fita === 'esp') {
@@ -483,13 +563,20 @@ function stats(live = false) {
   const kj = Math.min(Math.round((D.sDeck + D.g) / D.ds), NSEG);
   const rot = solGF.kap[kj].length() * D.g / 1000;  // rad
   const open = rot * D.OD(0) / 2, needClr = P.esp * rot / 2;
-  // disco: tombamento no pior sentido (empurrão a favor da inclinação)
+  // base: tombamento no pior sentido (empurrão a favor da inclinação), girando na borda da chapa
   const lever = (P.hT + P.Hp) / 1000;
   let xcg = 0;
   for (let k = 1; k <= NSEG; k++) xcg += (D.r0[k].x + D.ug.u[k * 3]) * D.hz.x + (D.r0[k].z + D.ug.u[k * 3 + 2]) * D.hz.z;
   xcg = xcg / NSEG / 1000;                          // m, CG do bambu em planta
-  const W = (D.disc.m + D.mB) * G;
-  const Ftip = (W * P.Dd / 2e3 - D.mB * G * xcg) / lever;
+  const half = P.Dch / 2e3;
+  const W = (D.base.m + D.mB) * G;
+  const Ftip = (W * half - D.mB * G * xcg) / lever;
+  const needKg = Math.max(0, ((1.5 * F * lever + D.mB * G * xcg) / half) / G - D.base.steel - D.mB);
+  const needKgLean = Math.max(0, ((1.5 * 150 * lever + D.mB * G * xcg) / half) / G - D.base.steel - D.mB);
+  // chapa junto às mãos-francesas, sem nervura (estimativa grosseira): faixa de 238 mm
+  const Mpl = F * lever + D.mB * G * xcg;
+  const sigPl = 6 * Mpl / (0.238 * (D.tch / 1000) ** 2), fsPl = 250e6 / sigPl;
+  const freeH = P.Hp - 18 - D.tch - D.layers * D.bagH;
   // forma
   const tp = D.r0[NSEG].clone().add(new V3(D.ug.u[NSEG * 3], D.ug.u[NSEG * 3 + 1], D.ug.u[NSEG * 3 + 2]));
   const dTh = D.thT - D.th, Rc = Math.abs(dTh) > 1e-6 ? P.L / Math.abs(dTh) : Infinity;
@@ -527,9 +614,13 @@ function stats(live = false) {
   <tr><td>Giro na 1ª junta</td><td>${nf(rot / DEG, 2)}°</td></tr>
   <tr><td>Abertura da junta (lado tracionado)</td><td>${nf(open, 2)} mm</td></tr>
   <tr><td>Folga radial necessária / adotada</td><td class="${cls(needClr <= P.folga)}">${nf(needClr, 2)} / ${nf(P.folga, 1)} mm</td></tr>
-  <tr class="h"><td colspan="2">Base — disco Ø${P.Dd} × ${P.hd}</td></tr>
-  <tr><td>Massa do disco (2200 kg/m³)</td><td>${nf(D.disc.m)} kg</td></tr>
+  <tr class="h"><td colspan="2">Base — disco de chapa Ø${P.Dch} ${P.tch === '3.18' ? '1/8"' : P.tch === '4.76' ? '3/16"' : '1/4"'} + ${P.lastro === 'aco' ? P.nBar + ' barras' : P.nSac + ' sacos'}</td></tr>
+  <tr><td>Aço (chapa + luva + mãos-francesas)</td><td>${nf(D.base.steel, 1)} kg</td></tr>
+  <tr><td>Lastro (${P.lastro === 'aco' ? D.bars.length + ' barras, ' + nf(D.barKg, 1) + ' kg/barra méd.' : 'areia'}) — altura ${nf(D.layers * D.bagH)} mm</td><td>${nf(D.base.ballast)} kg</td></tr>
   <tr><td>Força a ${nf(P.hT)} mm que tomba (pior sentido)</td><td>${nf(Ftip)} N</td></tr>
+  <tr><td>Lastro p/ FS 1,5 com ${F} N / com 150 N (base isolada)</td><td>${nf(needKg)} / ${nf(needKgLean)} kg</td></tr>
+  <tr><td>Chapa sem nervura junto à luva: FS (estimativa)</td><td class="${cls(fsPl >= 1.5)}">${nf(fsPl, 1)}</td></tr>
+  <tr><td>Folga sob o piso acima do lastro</td><td class="${cls(freeH >= 0)}">${nf(freeH)} mm</td></tr>
   <tr><td>FS ao tombamento com ${F} N</td><td class="${cls(Ftip / F >= 1.5)}">${nf(Ftip / F, 2)}</td></tr>
   <tr class="h"><td colspan="2">Fita — ${P.fita === 'esp' ? `espiral, passo ${nf(D.pitch, 2)} mm` : '3 paralelas'}</td></tr>
   <tr><td>Fita por bambu / 21 bambus</td><td>${nf(D.stripLen, 1)} / ${nf(D.stripLen * 21)} m</td></tr>
